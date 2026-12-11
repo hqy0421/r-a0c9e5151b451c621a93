@@ -8,6 +8,189 @@ import { wavHeader } from '../src/server/pcm.mjs';
 import { readWaveHeader } from '../src/handoff/receive.mjs';
 import { summarizeTrace } from '../src/bench/trace.mjs';
 import { parseByteRange } from '../src/server/ranges.mjs';
+import { MediaSession } from '../src/media/session.mjs';
+import { ListenLog } from '../src/bench/listen-log.mjs';
+
+function fakeAudio() {
+  const listeners = new Map();
+  const ranges = { length: 0, start: () => 0, end: () => 0 };
+  return {
+    currentTime: 0,
+    duration: 156,
+    paused: true,
+    seeking: false,
+    readyState: 4,
+    networkState: 2,
+    playbackRate: 1,
+    buffered: ranges,
+    seekable: ranges,
+    textTracks: [],
+    pause() { this.paused = true; },
+    play() { this.paused = false; return Promise.resolve(); },
+    load() {},
+    addEventListener(name, fn) {
+      if (!listeners.has(name)) listeners.set(name, []);
+      listeners.get(name).push(fn);
+    },
+    emit(name) {
+      for (const fn of listeners.get(name) ?? []) fn();
+    },
+    querySelectorAll() { return []; }
+  };
+}
+
+function seekThenArrive(session, audio, target, landed) {
+  session.seek(target, 'chapter');
+  audio.currentTime = landed;
+  audio.emit('seeked');
+}
+
+test('a settled seek logs only the accepted landing', () => {
+  const audio = fakeAudio();
+  const session = new MediaSession(audio, 'unit');
+  session.connect({ id: 'north-master', duration: 156 }, 'direct', false);
+  const log = new ListenLog(session);
+  seekThenArrive(session, audio, 31.69, 31.7);
+  const rows = log.current();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].target, 31.69);
+  assert.equal(rows[0].landed, 31.7);
+  assert.equal(rows[0].label, '远点已核听');
+});
+
+test('jumping again before arrival retires the abandoned target', () => {
+  const audio = fakeAudio();
+  const session = new MediaSession(audio, 'unit');
+  session.connect({ id: 'north-master', duration: 156 }, 'direct', false);
+  const log = new ListenLog(session);
+  // Request「桌上贴标」, then immediately「交班钟」 before the first seek lands.
+  session.seek(31.69, 'chapter');
+  const second = session.seek(116.72, 'chapter');
+  assert.equal(session.intent.id, second.id);
+  // A late arrival at the abandoned label target must not settle or log it.
+  audio.currentTime = 31.69;
+  audio.seeking = true;            // the current seek is still in flight
+  audio.emit('seeked');
+  assert.equal(session.intent?.id, second.id, 'stale arrival must not clear the current intent');
+  assert.equal(log.current().length, 0, 'abandoned target never becomes evidence');
+  // The actual arrival at the shift-clock target settles and logs once.
+  audio.seeking = false;
+  audio.currentTime = 116.75;
+  audio.emit('seeked');
+  const rows = log.current();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].target, 116.72);
+  assert.equal(rows[0].landed, 116.75);
+});
+
+test('late arrival feedback cannot pull the displayed clock backwards', () => {
+  const audio = fakeAudio();
+  const session = new MediaSession(audio, 'unit');
+  session.connect({ id: 'north-master', duration: 156 }, 'direct', false);
+  const log = new ListenLog(session);
+  session.seek(31.69, 'chapter');
+  session.seek(116.72, 'chapter');
+  audio.currentTime = 31.69;
+  audio.seeking = true;            // the second seek is still in flight
+  audio.emit('seeked');            // late, abandoned feedback
+  assert.equal(session.displayTime(), 116.72, 'clock keeps showing the current target');
+  assert.equal(log.current().length, 0);
+  audio.seeking = false;
+  audio.currentTime = 116.72;
+  audio.emit('seeked');
+  assert.equal(session.displayTime(), 116.72);
+  assert.equal(log.current().length, 1);
+});
+
+test('an unreached target is reported but never logged', () => {
+  const audio = fakeAudio();
+  const session = new MediaSession(audio, 'unit');
+  session.connect({ id: 'north-master', duration: 156 }, 'direct', false);
+  const log = new ListenLog(session);
+  session.seek(116.72, 'chapter');
+  audio.currentTime = 90;          // stalled short of the target
+  audio.emit('seeked');
+  assert.equal(log.current().length, 0, 'unreached target must not become a sample');
+  assert.equal(session.seekStatus().state, 'unreached');
+  assert.equal(session.seekStatus().target, 116.72);
+  assert.equal(session.seekStatus().landed, 90);
+});
+
+test('a late arrival after seeking stops reports unreached, never logs', () => {
+  const audio = fakeAudio();
+  const session = new MediaSession(audio, 'unit');
+  session.connect({ id: 'north-master', duration: 156 }, 'direct', false);
+  const log = new ListenLog(session);
+  session.seek(31.69, 'chapter');
+  session.seek(116.72, 'chapter');
+  // The browser stops seeking and reports the abandoned label target: the
+  // shift-clock target was never reached. This must not become evidence.
+  audio.currentTime = 31.69;
+  audio.seeking = false;
+  audio.emit('seeked');
+  assert.equal(log.current().length, 0);
+  assert.equal(session.seekStatus().state, 'unreached');
+  assert.equal(session.seekStatus().target, 116.72);
+  assert.equal(session.seekStatus().landed, 31.69);
+});
+
+test('a line switch retires prior checkpoints from the log', () => {
+  const audio = fakeAudio();
+  const session = new MediaSession(audio, 'unit');
+  const recording = { id: 'north-master', duration: 156 };
+  session.connect(recording, 'narrow', false);
+  const log = new ListenLog(session);
+  seekThenArrive(session, audio, 31.69, 31.69);
+  assert.equal(log.current().length, 1);
+  session.connect(recording, 'direct', true);
+  assert.equal(log.current().length, 0, '旧线路的核样不得冒作当前线路的凭据');
+});
+
+test('trace summary ignores seeks withdrawn before arrival', () => {
+  const timing = summarizeTrace([
+    { name: 'intent', ms: 3, seekId: 1, position: 31.69 },
+    { name: 'intent', ms: 9, seekId: 2, position: 116.72 },
+    { name: 'withdrawn', ms: 10, seekId: 1 },
+    { name: 'settled', ms: 53, seekId: 2 }
+  ]);
+  assert.equal(timing.seekTotal, 44);
+  assert.equal(timing.pendingSeeks, 0);
+});
+
+test('an audition superseded before its in-point is not a checkpoint', () => {
+  const audio = fakeAudio();
+  const session = new MediaSession(audio, 'unit');
+  session.connect({ id: 'north-master', duration: 156 }, 'direct', false);
+  const log = new ListenLog(session);
+  session.listen({ start: 31, end: 33 });
+  assert.equal(log.current().length, 1, 'the trial opens a provisional row while it plays');
+  // Before the trial reaches its in-point, the operator jumps to the shift clock.
+  session.seek(116.72, 'chapter');
+  audio.currentTime = 116.75;
+  audio.emit('seeked');
+  const rows = log.current();
+  assert.equal(rows.length, 1, 'only the arrived chapter jump remains');
+  assert.equal(rows[0].type, 'position');
+  assert.equal(rows[0].landed, 116.75);
+});
+
+test('a settled audition is retained as a range sample', () => {
+  const audio = fakeAudio();
+  const session = new MediaSession(audio, 'unit');
+  session.connect({ id: 'north-master', duration: 156 }, 'direct', false);
+  const log = new ListenLog(session);
+  session.listen({ start: 31, end: 33 });
+  audio.currentTime = 31;
+  audio.emit('seeked');
+  audio.currentTime = 33;
+  audio.emit('timeupdate');
+  const rows = log.current();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].type, 'selection');
+  assert.equal(rows[0].settled, true);
+  assert.equal(rows[0].landed, 33);
+});
+
 
 test('archive clocks and selection bounds', () => {
   assert.equal(mediaTime('01:02.50'), 62.5);

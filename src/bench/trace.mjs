@@ -19,6 +19,10 @@ export function labelForEvent(event) {
     ratechange: '调整倍速',
     connection: '线路接通',
     settled: '寻位结案',
+    withdrawn: '寻位撤回',
+    stale: '迟到落点',
+    unreached: '未能抵达',
+    interim: '寻位中间读数',
     intent: '提出寻位',
     audition: '选区试听'
   };
@@ -38,27 +42,30 @@ export class MediaTrace extends EventTarget {
     session.addEventListener('native', ({ detail }) => {
       if (!this.quiet.has(detail.name)) this.add(detail.name, detail);
     });
-    for (const type of ['connection', 'intent', 'settled', 'audition', 'failure']) {
+    for (const type of ['connection', 'intent', 'settled', 'withdrawn', 'stale', 'unreached', 'audition', 'failure']) {
       session.addEventListener(type, ({ detail }) => this.add(type, detail));
     }
   }
 
   add(name, detail) {
     if (!this.capture) return;
-    const { time, target, landed, start, restore, revision, recording, buffered, ready } = detail;
+    const { time, target, landed, start, restore, revision, recording, buffered, ready, staleTarget } = detail;
     const position = landed ?? time ?? target ?? start ?? restore ?? null;
     const row = {
       row: ++this.serial,
       name,
-      ms: (detail.at ?? detail.finished ?? performance.now()) - this.zero,
+      ms: (detail.at ?? detail.finished ?? detail.withdrawn ?? performance.now()) - this.zero,
       recording: recording ?? this.session.recording?.id,
       revision: revision ?? this.session.mediaRevision,
       position,
       label: positionLabel(position),
+      target: target ?? null,
+      landed: landed ?? null,
+      staleTarget: staleTarget ?? null,
       ready: ready ?? null,
       buffered: buffered ?? null,
-      description: detail.origin ?? detail.profile ?? detail.state ?? detail.message ?? '',
-      seekId: name === 'intent' || name === 'settled' ? detail.id : undefined
+      description: detail.reason ?? detail.origin ?? detail.profile ?? detail.state ?? detail.message ?? '',
+      seekId: ['intent', 'settled', 'withdrawn', 'stale', 'unreached'].includes(name) ? detail.id : undefined
     };
     this.rows.push(row);
     if (this.rows.length > this.limit) this.rows.shift();
@@ -92,6 +99,7 @@ export function summarizeTrace(rows) {
   let waitStart = null;
   for (const row of rows) {
     if (row.name === 'intent') intents.set(row.seekId, row);
+    if (row.name === 'withdrawn' && intents.has(row.seekId)) intents.delete(row.seekId);
     if (row.name === 'settled' && intents.has(row.seekId)) {
       const begin = intents.get(row.seekId);
       seekDurations.push({ from: begin.ms, to: row.ms, ms: row.ms - begin.ms, target: begin.position });

@@ -6,7 +6,10 @@ export function assessIntake({ range, snapshot, transcript, budget, logs }) {
   const items = [
     { key: 'media', label: '录音区间就绪', ok: snapshot.bufferEnd >= range.end },
     { key: 'track', label: '字幕已交付', ok: transcript.state === 'ready' },
-    { key: 'listen', label: '试听已登记', ok: logs.some((row) => row.start >= range.start && row.start < range.end) },
+    { key: 'listen', label: '试听已登记', ok: logs.some((row) => {
+      const point = row.landed ?? row.start;
+      return point >= range.start && point < range.end;
+    }) },
     { key: 'timing', label: '线路预算正常', ok: budget.admitted }
   ];
   return { ready: items.every((item) => item.ok), items };

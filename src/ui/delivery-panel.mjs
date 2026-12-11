@@ -27,6 +27,17 @@ const frameState = {
   stopped: '手动结束'
 };
 
+function traceNote(row) {
+  if (row.name === 'stale' && row.staleTarget !== null) {
+    return `迟到 · 已放弃 ${positionLabel(row.staleTarget, 3)}`;
+  }
+  if (row.name === 'unreached') return `目标 ${positionLabel(row.target, 3)} · 实抵 ${positionLabel(row.landed, 3)}`;
+  if (row.name === 'settled' && row.target !== null && row.landed !== null && Math.abs(row.landed - row.target) > 0.0005) {
+    return `目标 ${positionLabel(row.target, 3)} · 实抵 ${positionLabel(row.landed, 3)}`;
+  }
+  return row.description;
+}
+
 export class BenchPanel {
   constructor(mediaTrace, transferFeed, frameMeter, session) {
     this.trace = mediaTrace;
@@ -97,8 +108,11 @@ export class BenchPanel {
     })));
     setText('transfer-error', this.feed.error);
     byId('trace-rows').replaceChildren(...trace.slice(-36).reverse().map((row) => tableRow([
-      labelForEvent(row.name), formatMs(row.ms), row.label, row.description
-    ], { event: row.name, position: row.position ?? '', id: row.seekId ?? '', ms: row.ms, serial: row.row })));
+      labelForEvent(row.name), formatMs(row.ms), row.label, traceNote(row)
+    ], {
+      event: row.name, position: row.position ?? '', id: row.seekId ?? '', ms: row.ms, serial: row.row,
+      target: row.target ?? '', landed: row.landed ?? '', stale: row.staleTarget ?? ''
+    })));
     this.renderFrames();
   }
 

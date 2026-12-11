@@ -43,7 +43,7 @@ export class HandoffPanel {
   }
 
   mark(id) {
-    setValue(id, this.session.element.currentTime.toFixed(5));
+    setValue(id, this.session.displayTime().toFixed(5));
     this.changed();
   }
 
@@ -120,16 +120,25 @@ export class HandoffPanel {
     const rows = this.log.current();
     const content = rows.slice(0, 12).map((row) => {
       const label = row.end === undefined
-        ? positionLabel(row.start, 3)
+        ? positionLabel(row.landed ?? row.start, 3)
         : describeRange(row);
+      const landing = row.type === 'position' && row.target !== undefined
+        && Math.abs((row.landed ?? row.start) - row.target) > 0.0005
+        ? `目标 ${positionLabel(row.target, 3)} · 实抵 ${positionLabel(row.landed ?? row.start, 3)}`
+        : '';
       const controls = node('div', { className: 'log-actions' },
         button('复听', () => this.log.recall(row.key), { data: { recall: row.key } }),
         button('移除', () => this.log.remove(row.key), { 'aria-label': `移除 ${row.key}` })
       );
-      return node('li', { data: { key: row.key, type: row.type, start: row.start, via: row.via ?? '' } },
+      return node('li', {
+        data: {
+          key: row.key, type: row.type, start: row.landed ?? row.start,
+          target: row.target ?? '', via: row.via ?? ''
+        }
+      },
         node('div', { className: 'log-description' },
           node('strong', { text: row.label }),
-          node('span', { text: label })
+          node('span', { text: landing ? `${label} · ${landing}` : label })
         ),
         controls
       );

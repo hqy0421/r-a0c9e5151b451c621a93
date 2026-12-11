@@ -35,7 +35,7 @@ export class TimelineView {
     click('pan-back', () => this.pan(-0.5));
     click('pan-forward', () => this.pan(0.5));
     click('pan-center', () => this.panToPlayhead());
-    click('wave-load', () => this.wave.load(this.session, this.session.element.currentTime));
+    click('wave-load', () => this.wave.load(this.session, this.session.displayTime()));
     click('wave-seek', () => {
       const point = loudestMoment(this.wave.result);
       if (point !== null) this.session.seek(point, 'waveform');
@@ -55,7 +55,7 @@ export class TimelineView {
 
   setZoom(value) {
     const span = value === 'all' ? this.window.duration : Number(value);
-    this.window.resize(span, this.session.element.currentTime || 0);
+    this.window.resize(span, this.session.displayTime() || 0);
     this.render();
   }
 
@@ -65,7 +65,7 @@ export class TimelineView {
   }
 
   panToPlayhead() {
-    this.window.center(this.session.element.currentTime);
+    this.window.center(this.session.displayTime());
     this.render();
   }
 
@@ -75,6 +75,8 @@ export class TimelineView {
     const { context, width, height } = canvasContext(this.canvas);
     const position = (time) => this.window.fraction(time) * width;
     const selected = this.selection();
+    const shown = this.session.displayTime();
+    const seek = this.session.seekStatus();
     context.fillStyle = '#e7e7dc';
     context.fillRect(0, 0, width, height);
     if (selected) drawBand(context, width, position(selected.start), position(selected.end), 0, height, '#d8e2cb');
@@ -91,13 +93,20 @@ export class TimelineView {
       context.fillStyle = '#3f4a31';
       context.fillText(positionLabel(time, this.window.span < 10 ? 1 : 0), Math.min(x + 2, width - 38), 84);
     }
-    if (snapshot.time >= this.window.start && snapshot.time <= this.window.start + this.window.span) {
-      drawMarker(context, position(snapshot.time), height, '#253416', 2);
+    const pending = seek.state === 'pending' && seek.target !== null;
+    if (pending && seek.target >= this.window.start && seek.target <= this.window.start + this.window.span) {
+      drawMarker(context, position(seek.target), height, '#a45e37', 2);
     }
-    if (document.activeElement !== this.scrubber) this.scrubber.value = String(snapshot.time);
+    if (shown >= this.window.start && shown <= this.window.start + this.window.span) {
+      drawMarker(context, position(shown), height, '#253416', 2);
+    }
+    if (document.activeElement !== this.scrubber) this.scrubber.value = String(shown);
     this.canvas.dataset.viewStart = String(this.window.start);
     this.canvas.dataset.viewEnd = String(this.window.start + this.window.span);
-    setText('buffer-label', `缓冲 00:00.00–${positionLabel(snapshot.bufferEnd)}`);
+    this.canvas.dataset.target = pending ? String(seek.target) : '';
+    setText('buffer-label', pending
+      ? `缓冲 00:00.00–${positionLabel(snapshot.bufferEnd)} · 目标 ${positionLabel(seek.target, 3)}`
+      : `缓冲 00:00.00–${positionLabel(snapshot.bufferEnd)}`);
   }
 
   renderWave() {

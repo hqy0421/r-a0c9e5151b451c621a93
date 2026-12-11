@@ -276,9 +276,15 @@ canvas {
   margin: 0.3rem 0;
 }
 
-#buffer-label, #selection-label, #audition-status {
+#buffer-label, #selection-label, #audition-status,
+#transport-landing, #caption-target {
   margin: 0.45rem 0;
   font-variant-numeric: tabular-nums;
+}
+
+#transport-landing, #caption-target {
+  color: var(--rust);
+  font-size: 0.82rem;
 }
 
 .text-tools {

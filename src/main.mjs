@@ -65,7 +65,7 @@ export class ArchiveDesk {
 
   install() {
     const add = (...parts) => () => this.queue.add(...parts);
-    follow(this.session, ['native', 'failure'], add('transport', 'caption', 'timeline', 'handoff'));
+    follow(this.session, ['native', 'failure', 'settled', 'stale', 'unreached', 'interim'], add('transport', 'caption', 'timeline', 'handoff'));
     follow(this.wave, ['change'], add('wave'));
     follow(this.transcript, ['change'], () => {
       const track = this.transcript.trackMeta();
@@ -113,7 +113,12 @@ export class ArchiveDesk {
       selectedTrack: this.transcript.loaded,
       cues: this.transcript.all(),
       edits: this.edits.forCurrent(),
-      checkpoints: range ? logs.filter((row) => row.start >= range.start && row.start < range.end) : [],
+      checkpoints: range
+        ? logs.filter((row) => {
+          const point = row.landed ?? row.start;
+          return point >= range.start && point < range.end;
+        })
+        : [],
       alignment: this.transcript.alignment(),
       budget: this.bench.data().budget,
       logs

@@ -47,8 +47,16 @@ export class TextPanel {
   }
 
   renderCaption() {
-    const time = this.session.element.currentTime;
+    const time = this.session.displayTime();
     const cue = this.desk.at(time);
+    const seek = this.session.seekStatus();
+    setText('caption-target', seek.state === 'pending' && seek.target !== null
+      ? `跳转目标 ${positionLabel(seek.target, 3)}${seek.stale !== null && seek.stale !== seek.target ? ` · 已放弃 ${positionLabel(seek.stale, 3)}` : ''}`
+      : seek.state === 'unreached' && seek.landed !== null
+        ? `未能抵达 ${positionLabel(seek.target, 3)} · 停留 ${positionLabel(seek.landed, 3)}`
+        : seek.state === 'landed' && seek.target !== null && Math.abs(seek.landed - seek.target) > 0.0005
+          ? `实际抵达 ${positionLabel(seek.landed, 3)} · 目标 ${positionLabel(seek.target, 3)}`
+          : '');
     if (!cue) {
       this.displayKey = '';
       this.wordKey = '';
@@ -105,7 +113,6 @@ export class TextPanel {
     }, { title: '跳到字幕入点', className: 'cue-time', data: { jump: cue.id } });
     return node('div', { className: 'cue-row' }, jump, pick);
   }
-
   renderAlignment() {
     const report = this.desk.alignment();
     const rows = report.rows.map((row) => tableRow([
@@ -115,7 +122,7 @@ export class TextPanel {
       `${Math.round(row.error * 1000)} ms`,
       node('div', { className: 'reference-actions' },
         button('跳至参考点', () => this.session.seek(row.audioTime, 'reference'), { data: { reference: row.cueId } }),
-        button('取当前位置', () => this.desk.calibration.setSample(row.cueId, this.session.element.currentTime),
+        button('取当前位置', () => this.desk.calibration.setSample(row.cueId, this.session.displayTime()),
           { data: { sample: row.cueId } })
       )
     ], { cue: row.cueId }));

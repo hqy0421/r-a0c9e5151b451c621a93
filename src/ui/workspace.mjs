@@ -31,17 +31,27 @@ export class SourcePicker {
 
   renderTransport() {
     const state = this.session.snapshot();
+    const seek = this.session.seekStatus();
     const status = this.session.playError
       ? `未能播放 · ${this.session.playError}`
       : state.ready === 0
         ? '装载媒体'
-        : state.seeking
-          ? '定位中'
-          : state.paused
-            ? '暂停'
-            : state.ready < 3 ? '等待媒体' : '播放中';
+        : seek.state === 'pending'
+          ? `定位中 · 目标 ${positionLabel(seek.target, 3)}${seek.stale !== null && seek.stale !== seek.target ? ` · 已放弃 ${positionLabel(seek.stale, 3)}` : ''}`
+          : state.seeking
+            ? '定位中'
+            : state.paused
+              ? '暂停'
+              : state.ready < 3 ? '等待媒体' : '播放中';
     setText('transport-state', status);
-    setText('transport-time', positionLabel(state.time));
+    setText('transport-time', positionLabel(this.session.displayTime()));
+    const landing = seek.state === 'landed' && seek.target !== null && seek.landed !== null
+      && Math.abs(seek.landed - seek.target) > 0.0005
+      ? `目标 ${positionLabel(seek.target, 3)} · 实抵 ${positionLabel(seek.landed, 3)}`
+      : seek.state === 'unreached' && seek.target !== null
+        ? `未能抵达 ${positionLabel(seek.target, 3)} · 停留 ${positionLabel(seek.landed, 3)}`
+        : '';
+    setText('transport-landing', landing);
   }
 }
 
